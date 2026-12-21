@@ -54,7 +54,7 @@ function sweep(): void {
 }
 
 export class TurnstileWidget {
-	readonly element: HTMLDivElement = el("div", { class: "turnstile-widget" }, "Loading security check…");
+	readonly element: HTMLDivElement = el("div", { class: "turnstile-widget" }, "Loading security check");
 	#api: TurnstileApi | null = null;
 	#id: string | null = null;
 	#value = "";

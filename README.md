@@ -148,6 +148,14 @@ When SMTP is enabled, a new creator must confirm their email before signing in. 
 
 Reset requests ask for the sign-in username, which keeps collaborator accounts unambiguous even when several accounts share an email address. The API always returns the same response for existing, unknown and recently requested usernames. Tokens are stored only as hashes, expire after `PASSWORD_RESET_TTL` seconds (one hour by default), work once, and revoke every session after use. Two-factor authentication remains enabled after a password reset. Confirmation, reset and invitation links place their tokens in URL fragments, which browsers do not send in HTTP requests. The panel removes the fragment from the address bar immediately and submits the token in a JSON request body.
 
+Bloggy serves its logo for [BIMI](https://bimi-group.org/) at `/bimi.svg`, in the SVG Tiny PS profile BIMI requires. Mail clients that support BIMI show it next to mail from your domain once the domain enforces DMARC (`p=quarantine` or `p=reject`) and has a record like this:
+
+```
+default._bimi.example.com. TXT "v=BIMI1; l=https://example.com/bimi.svg; a="
+```
+
+Gmail and Apple Mail also require a VMC or CMC certificate, linked in `a=`. Only the main domain serves the logo. Custom domains return 404 for it.
+
 ## API
 
 Every JSON endpoint returns the same envelope:

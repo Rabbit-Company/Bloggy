@@ -307,6 +307,9 @@ describe("custom domain hostnames", () => {
 		const panel = await app.handle(new Request(`https://${HOSTNAME}/panel`));
 		const api = await app.handle(new Request(`https://${HOSTNAME}/api/v1/config`));
 		const otherMedia = await app.handle(new Request(`https://${HOSTNAME}/media/images/somebody-else/${PICTURE}`));
+		// The BIMI logo belongs to Bloggy's own domain.
+		const bimi = await app.handle(new Request(`https://${HOSTNAME}/bimi.svg`));
+		expect(bimi.status).toBe(404);
 		expect(panel.status).toBe(404);
 		expect(api.status).toBe(404);
 		expect(otherMedia.status).toBe(404);

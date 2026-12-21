@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CreatorRow } from "../src/server/db/creators.ts";
 import { renderCreatorPage, renderMainPage } from "../src/server/ssr/pages.ts";
-import { BLOG_CSS_ASSET, BLOG_JS_ASSET, LOGO_PNG_ASSET, LOGO_SVG_ASSET, PUBLIC_ASSETS } from "../src/server/lib/public-assets.ts";
+import { BIMI_LOGO_ASSET, BLOG_CSS_ASSET, BLOG_JS_ASSET, LOGO_PNG_ASSET, LOGO_SVG_ASSET, PUBLIC_ASSETS } from "../src/server/lib/public-assets.ts";
 import { createApp } from "../src/server/index.ts";
 
 function creator(overrides: Partial<CreatorRow> = {}): CreatorRow {
@@ -89,5 +89,30 @@ describe("public homepage", () => {
 			expect(revalidated.status).toBe(304);
 			expect(revalidated.headers.get("Cache-Control")).toBe("no-cache");
 		}
+	});
+
+	test("serves the BIMI logo at a fixed path in the SVG Tiny PS profile", async () => {
+		const app = createApp();
+		const response = await app.handle(new Request("http://localhost:3000/bimi.svg"));
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Type")).toBe("image/svg+xml; charset=utf-8");
+		expect(response.headers.get("Cache-Control")).toBe("no-cache");
+
+		const svg = await response.text();
+		const root = svg.slice(0, svg.indexOf(">") + 1);
+		expect(root).toContain('version="1.2"');
+		expect(root).toContain('baseProfile="tiny-ps"');
+		expect(root).toContain('viewBox="0 0 24 24"');
+		// The profile forbids these on the root element.
+		expect(root).not.toMatch(/\s(x|y|width|height)=/);
+		expect(svg).toContain("<title>Bloggy</title>");
+		// Nothing the profile forbids anywhere in the file.
+		expect(svg).not.toMatch(/<(script|image|a|foreignObject|style)\b|\son[a-z]+=|href=/i);
+		// Mail clients crop the logo themselves, so the background must fill the square.
+		expect(svg).toContain('<rect width="24" height="24" fill="#4f46e5"/>');
+		expect(new TextEncoder().encode(svg).byteLength).toBeLessThan(32_768);
+
+		const revalidated = await app.handle(new Request("http://localhost:3000/bimi.svg", { headers: { "If-None-Match": BIMI_LOGO_ASSET.etag } }));
+		expect(revalidated.status).toBe(304);
 	});
 });

@@ -22,7 +22,7 @@ import {
 import { findCustomization } from "../db/customizations.ts";
 import { findEmbedCustomization } from "../db/embeds.ts";
 import { renderAtom, renderCreatorSitemap, renderJsonFeed, renderRobots, renderRss, renderSitemap } from "../ssr/feeds.ts";
-import { PUBLIC_ASSETS, type PublicAsset } from "../lib/public-assets.ts";
+import { BIMI_LOGO_ASSET, BIMI_LOGO_PATH, PUBLIC_ASSETS, type PublicAsset } from "../lib/public-assets.ts";
 import { logger } from "../lib/logger.ts";
 import type { AppContext, AppState } from "../types.ts";
 import { findActiveCustomDomainByUsername } from "../db/custom-domains.ts";
@@ -114,6 +114,8 @@ export function publicRoutes(app: Web<AppState>): void {
 		// aliases always revalidate and can be removed after older pages expire.
 		app.get(asset.legacyPath, (ctx) => serveAsset(ctx.req, asset, false));
 	}
+
+	app.get(BIMI_LOGO_PATH, (ctx) => serveAsset(ctx.req, BIMI_LOGO_ASSET, false));
 
 	app.get("/", publicCache(), async (ctx) => {
 		const custom = ctx.get("customDomain");

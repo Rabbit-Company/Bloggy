@@ -740,7 +740,7 @@ textarea.code {
 	width: 100%;
 	margin-top: 0.5rem;
 }
-/* Turnstile's flexible widget is 65px tall; reserving it stops the form jumping when it loads. */
+/* Turnstile's flexible widget is 65px tall. Reserving that height stops the form jumping when it loads. */
 .turnstile-widget {
 	min-height: 65px;
 	margin: 0.75rem 0;
