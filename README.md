@@ -97,6 +97,8 @@ Every setting lives in `.env`. See [.env.example](.env.example), which documents
 | `SMTP_REQUIRE_TLS`       | `true`                          | Require STARTTLS when implicit TLS is off             |
 | `SMTP_FROM`              | _(empty)_                       | Sender name/address for transactional emails          |
 | `EMAIL_CONFIRMATION_TTL` | `86400`                         | Lifetime of registration confirmation links           |
+| `TURNSTILE_SITE_KEY`     | _(empty)_                       | Turnstile on sign-in forms, set with the secret key   |
+| `TURNSTILE_SECRET_KEY`   | _(empty)_                       | Secret the server verifies each Turnstile token with  |
 
 > **`BIND_ADDRESS`, not `HOSTNAME`.** Bash and every Docker container already export `HOSTNAME`, and a real environment variable takes precedence over `.env` in Bun. Using that name would silently bind the server to the machine's hostname instead of all interfaces.
 
@@ -158,7 +160,7 @@ Every JSON endpoint returns the same envelope:
 
 | Method   | Path                                       | Purpose                             |
 | -------- | ------------------------------------------ | ----------------------------------- |
-| `POST`   | `/api/v1/auth/register`                    | Create an account                   |
+| `POST`   | `/api/v1/auth/register`                    | Create an account and sign in       |
 | `POST`   | `/api/v1/auth/login`                       | Sign in and set the session cookie  |
 | `POST`   | `/api/v1/auth/logout`                      | Revoke the current session          |
 | `GET`    | `/api/v1/auth/me`                          | Current creator                     |
@@ -182,7 +184,7 @@ Every JSON endpoint returns the same envelope:
 | `GET`    | `/api/v1/team`                             | Members and pending invitations     |
 | `POST`   | `/api/v1/team/invitations`                 | Create a seven-day invite link      |
 | `POST`   | `/api/v1/team/invitations/lookup`          | Read a valid invitation             |
-| `POST`   | `/api/v1/team/invitations/accept`          | Accept an invitation                |
+| `POST`   | `/api/v1/team/invitations/accept`          | Accept an invitation and sign in    |
 | `PUT`    | `/api/v1/team/members/:username`           | Change a collaborator's role        |
 | `DELETE` | `/api/v1/team/members/:username`           | Remove a collaborator               |
 | `POST`   | `/api/v1/preview`                          | Render markdown for the editor      |
@@ -200,6 +202,8 @@ Every JSON endpoint returns the same envelope:
 | `DELETE` | `/api/v1/custom-domain`                    | Disconnect a custom domain          |
 | `GET`    | `/api/v1/creators[/:username]`             | Public creator directory            |
 | `GET`    | `/api/v1/config`                           | Instance limits, read by the panel  |
+
+Registration signs the new owner in and returns the same `token`, `expiresAt` and `creator` as login, unless SMTP is on, in which case the address must be confirmed first. Accepting an invitation signs the new collaborator in the same way. With [Turnstile](#turnstile) on, `register`, `login`, `password-reset/request` and `email-confirmation/request` also need a `turnstileToken` field.
 
 Create and edit accept `"status": "draft" | "review" | "changes" | "published"`, defaulting to `published`. The server permits transitions according to the signed-in account's role. See [Collaboration](#collaboration).
 
@@ -377,6 +381,16 @@ Deploy-time CSS, JavaScript and logo assets use content hashes in their filename
 
 Nothing is cached for a request that carried credentials, whether a bearer token _or_ the session cookie. Those responses explicitly use `private, no-store`, and public responses vary on both credentials. The cookie half matters. Since the panel is served from this origin, a signed-in creator browsing their own blog sends a cookie and no `Authorization` header, so checking only the header would let a per-viewer response into a cache every reader shares.
 
+### Turnstile
+
+Per-IP rate limits stop one address from guessing passwords, but not a botnet that rotates through thousands. Setting `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (both or neither) puts a Cloudflare Turnstile check on the panel's sign-in, registration, forgot-password and resend-confirmation forms. Create a widget in the Cloudflare dashboard under **Turnstile**, add the hostname of `DOMAIN`, and copy both keys. The site does not need to be proxied through Cloudflare.
+
+The server verifies every token with Cloudflare before it looks up an account or hashes a password, so a bot cannot test a password, learn whether a username is taken, or trigger an email without solving a check. A token passes only once, only for the form it was solved on, and only for the hostname of `DOMAIN`, so a token from another site or another form is refused with error `1131`. If Cloudflare cannot be reached the request fails with `1132` and the panel asks to try again. The check is never skipped, because an outage would otherwise switch the protection off exactly when someone could cause one. Registration and invitation acceptance sign the new account in directly, so a single check covers each flow.
+
+Scripts that sign in through `POST /api/v1/auth/login` cannot solve a check. When Turnstile is on, sign in through the panel and reuse that session, or run such tooling against an instance without it. Requests that already carry a bearer token are not affected.
+
+For local testing, Cloudflare publishes [test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/) that always pass (`1x00000000000000000000AA` with `1x0000000000000000000000000000000AA`) or always fail (secret `2x0000000000000000000000000000000AA`).
+
 Search results are never cached, because anyone can type anything into the box, and caching every phrase would let one visitor fill the store with entries nobody reads twice.
 
 ## Security notes
@@ -388,9 +402,11 @@ Search results are never cached, because anyone can type anything into the box, 
 
 ## Dependencies
 
-Nine Rabbit Company packages and nothing else:
+Nine Rabbit Company packages, plus `nodemailer` for SMTP:
 
 `web` · `web-middleware` · `totp` · `qrcode` · `blake2b` · `xchacha20` · `password-entropy` · `password-generator` · `openmetrics-client`
+
+The panel loads Cloudflare's Turnstile script from `challenges.cloudflare.com` only when Turnstile is configured.
 
 Everything else is native: `Bun.password` (argon2id), `Bun.markdown`, `Bun.SQL`, `Bun.s3`, `Bun.file`, Bun's bundler for the panel's TypeScript and CSS, and `createImageBitmap` plus a canvas for browser-side image compression.
 
@@ -424,7 +440,7 @@ The image builds the panel and compiles the server into a single binary, then ru
 
 `bun run build` produces `dist/bloggy`, a standalone binary, plus `public/panel/`. Ship both, along with `.env` and a writable `data/` directory.
 
-Either way, put Bloggy behind a reverse proxy that terminates TLS, because the session cookie is only marked `Secure` when `DOMAIN` starts with `https://`. Set `TRUST_PROXY` so client IPs are read from the right header, otherwise rate limiting sees the proxy's address for every visitor.
+Either way, put Bloggy behind a reverse proxy that terminates TLS, because the session cookie is only marked `Secure` when `DOMAIN` starts with `https://`. Set `TRUST_PROXY` so client IPs are read from the right header, otherwise rate limiting sees the proxy's address for every visitor. Once `TRUST_PROXY` is anything but `direct`, Bloggy believes the forwarding headers, so the origin must be reachable only through that proxy. In Docker, publish the port on loopback (`127.0.0.1:3000:3000`) or a private interface rather than on every address.
 
 ## License
 

@@ -236,6 +236,7 @@ export function publicRoutes(app: Web<AppState>): void {
 			maxAccountStorage: Math.max(0, config.limits.maxAccountStorage),
 			siteTitle: config.site.title,
 			analytics: analyticsEnabled() ? "burrowgate" : "none",
+			turnstileSiteKey: config.turnstile.enabled ? config.turnstile.siteKey : null,
 		};
 		return ok(ctx, body);
 	});

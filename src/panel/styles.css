@@ -55,6 +55,12 @@
 	box-sizing: border-box;
 }
 
+/* The browser's own [hidden] rule loses to any class that sets display, such
+   as .field, which left the login form's two-factor box always visible. */
+[hidden] {
+	display: none !important;
+}
+
 /* Scrollbars. The standard properties cover Firefox and Chromium 121+; the
    -webkit- rules keep older WebKit/Blink in the same palette. */
 * {
@@ -733,6 +739,14 @@ textarea.code {
 .auth-card .button {
 	width: 100%;
 	margin-top: 0.5rem;
+}
+/* Turnstile's flexible widget is 65px tall; reserving it stops the form jumping when it loads. */
+.turnstile-widget {
+	min-height: 65px;
+	margin: 0.75rem 0;
+	color: var(--muted);
+	font-size: 0.85rem;
+	text-align: center;
 }
 .auth-switch {
 	margin-top: 1.25rem;

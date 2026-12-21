@@ -66,6 +66,13 @@ async function request<T>(path: string, init: RequestInit = {}, auth = true): Pr
 
 const json = (value: unknown) => JSON.stringify(value);
 
+/** The body of every response that opens a session. */
+export interface SignedIn {
+	token: string;
+	expiresAt: string;
+	creator: Creator;
+}
+
 export interface Creator {
 	username: string;
 	email: string;
@@ -276,20 +283,21 @@ export const api = {
 		return request<PublicConfig>("/api/v1/config", {}, false);
 	},
 
-	register(input: Omit<Settings, "themeColors"> & { username: string; password: string; email: string; themeColors?: ThemeColors }) {
-		return request<{ username: string; emailConfirmationRequired: boolean }>("/api/v1/auth/register", { method: "POST", body: json(input) }, false);
-	},
-
-	login(username: string, password: string, otp?: string) {
-		return request<{ token: string; expiresAt: string; creator: Creator }>(
-			"/api/v1/auth/login",
-			{ method: "POST", body: json({ username, password, ...(otp ? { otp } : {}) }) },
+	/** Signs the new owner in, unless the instance first needs the email address confirmed. */
+	register(input: Omit<Settings, "themeColors"> & { username: string; password: string; email: string; themeColors?: ThemeColors }, turnstileToken?: string) {
+		return request<{ username: string; emailConfirmationRequired: true } | ({ username: string; emailConfirmationRequired: false } & SignedIn)>(
+			"/api/v1/auth/register",
+			{ method: "POST", body: json({ ...input, turnstileToken }) },
 			false,
 		);
 	},
 
-	requestPasswordReset(username: string) {
-		return request<{ message: string }>("/api/v1/auth/password-reset/request", { method: "POST", body: json({ username }) }, false);
+	login(username: string, password: string, otp?: string, turnstileToken?: string) {
+		return request<SignedIn>("/api/v1/auth/login", { method: "POST", body: json({ username, password, ...(otp ? { otp } : {}), turnstileToken }) }, false);
+	},
+
+	requestPasswordReset(username: string, turnstileToken?: string) {
+		return request<{ message: string }>("/api/v1/auth/password-reset/request", { method: "POST", body: json({ username, turnstileToken }) }, false);
 	},
 
 	validatePasswordReset(token: string) {
@@ -300,8 +308,8 @@ export const api = {
 		return request<void>("/api/v1/auth/password-reset/complete", { method: "POST", body: json({ token, password }) }, false);
 	},
 
-	requestEmailConfirmation(username: string) {
-		return request<{ message: string }>("/api/v1/auth/email-confirmation/request", { method: "POST", body: json({ username }) }, false);
+	requestEmailConfirmation(username: string, turnstileToken?: string) {
+		return request<{ message: string }>("/api/v1/auth/email-confirmation/request", { method: "POST", body: json({ username, turnstileToken }) }, false);
 	},
 
 	validateEmailConfirmation(token: string) {
@@ -568,8 +576,13 @@ export const api = {
 		);
 	},
 
+	/** Creates the member's sign-in and signs them in. */
 	acceptInvitation(token: string, username: string, password: string) {
-		return request<{ blogUsername: string }>("/api/v1/team/invitations/accept", { method: "POST", body: json({ token, username, password }) }, false);
+		return request<{ blogUsername: string } & SignedIn>(
+			"/api/v1/team/invitations/accept",
+			{ method: "POST", body: json({ token, username, password }) },
+			false,
+		);
 	},
 
 	preview(markdown: string) {

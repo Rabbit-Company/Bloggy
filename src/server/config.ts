@@ -76,6 +76,11 @@ const smtpPassword = str("SMTP_PASSWORD", "");
 if ((smtpUser.length === 0) !== (smtpPassword.length === 0)) {
 	throw new Error("SMTP_USER and SMTP_PASSWORD must either both be set or both be empty.");
 }
+const turnstileSiteKey = str("TURNSTILE_SITE_KEY", "");
+const turnstileSecretKey = str("TURNSTILE_SECRET_KEY", "");
+if ((turnstileSiteKey.length === 0) !== (turnstileSecretKey.length === 0)) {
+	throw new Error("TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY must either both be set or both be empty.");
+}
 
 export const config = {
 	server: {
@@ -110,6 +115,16 @@ export const config = {
 		user: smtpUser,
 		password: smtpPassword,
 		from: smtpFrom,
+	},
+
+	/**
+	 * Cloudflare Turnstile on sign-in, registration, password reset and
+	 * confirmation-email requests. Off unless both keys are set.
+	 */
+	turnstile: {
+		enabled: turnstileSiteKey.length > 0,
+		siteKey: turnstileSiteKey,
+		secretKey: turnstileSecretKey,
 	},
 
 	storage: {

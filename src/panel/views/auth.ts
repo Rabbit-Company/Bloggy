@@ -5,6 +5,7 @@ import { clearSession, setCreator } from "../session.ts";
 import { CATEGORIES, LANGUAGES, THEMES, instanceConfig } from "../constants.ts";
 import { el, render, toast } from "../ui.ts";
 import { navigate, panelUrl } from "../router.ts";
+import { TURNSTILE_ACTIONS, turnstileField } from "../turnstile.ts";
 
 function select(name: string, options: readonly (string | { value: string; label: string })[], selected?: string): HTMLSelectElement {
 	const node = el("select", { name, id: name });
@@ -52,16 +53,20 @@ export function renderLogin(root: HTMLElement): void {
 	otpField.hidden = true;
 
 	const submit = el("button", { class: "button primary", type: "submit" }, "Sign in");
+	const check = turnstileField(TURNSTILE_ACTIONS.login);
 
 	async function attempt(event: Event): Promise<void> {
 		event.preventDefault();
 		submit.disabled = true;
 
 		try {
-			const result = await api.login(username.value.trim(), password.value, otpField.hidden ? undefined : otp.value.trim());
+			const turnstileToken = await check.token();
+			const result = await api.login(username.value.trim(), password.value, otpField.hidden ? undefined : otp.value.trim(), turnstileToken);
 			setCreator(result.creator);
 			navigate("/posts");
 		} catch (err) {
+			// The token was spent, even when the answer was "enter your code".
+			check.reset();
 			if (err instanceof ApiError && err.code === ErrorCode.OTP_REQUIRED) {
 				otpField.hidden = false;
 				otp.focus();
@@ -76,7 +81,7 @@ export function renderLogin(root: HTMLElement): void {
 		}
 	}
 
-	const form = el("form", { onSubmit: attempt }, labelled("Username", username), labelled("Password", password), otpField, submit);
+	const form = el("form", { onSubmit: attempt }, labelled("Username", username), labelled("Password", password), otpField, check.element, submit);
 
 	render(
 		root,
@@ -132,6 +137,7 @@ export function renderForgotPassword(root: HTMLElement): void {
 		spellcheck: "false",
 	});
 	const submit = el("button", { class: "button primary", type: "submit" }, "Email reset link");
+	const check = turnstileField(TURNSTILE_ACTIONS.passwordReset);
 	const form = el(
 		"form",
 		{
@@ -139,7 +145,7 @@ export function renderForgotPassword(root: HTMLElement): void {
 				event.preventDefault();
 				submit.disabled = true;
 				try {
-					const result = await api.requestPasswordReset(username.value.trim().toLowerCase());
+					const result = await api.requestPasswordReset(username.value.trim().toLowerCase(), await check.token());
 					render(
 						root,
 						el(
@@ -155,12 +161,14 @@ export function renderForgotPassword(root: HTMLElement): void {
 						),
 					);
 				} catch (err) {
+					check.reset();
 					toast(err instanceof Error ? err.message : "Could not request a password reset.", "error");
 					submit.disabled = false;
 				}
 			},
 		},
 		labelled("Account username", username, "We will email the address registered to this account."),
+		check.element,
 		submit,
 	);
 
@@ -274,14 +282,17 @@ function renderConfirmationSent(
 	message = "We sent a confirmation link to the email address registered to this account.",
 ): void {
 	const resend = el("button", { class: "button ghost", type: "button" }, "Send another link");
+	const check = turnstileField(TURNSTILE_ACTIONS.emailConfirmation);
 	resend.addEventListener("click", async () => {
 		resend.disabled = true;
 		try {
-			const result = await api.requestEmailConfirmation(username);
+			const result = await api.requestEmailConfirmation(username, await check.token());
 			toast(result.message, "success");
 		} catch (err) {
 			toast(err instanceof Error ? err.message : "Could not request another confirmation email.", "error");
 		} finally {
+			// Spent either way, and a second resend needs a fresh one.
+			check.reset();
 			resend.disabled = false;
 		}
 	});
@@ -296,6 +307,7 @@ function renderConfirmationSent(
 				{ class: "auth-card" },
 				el("h1", {}, "Check your email"),
 				el("p", { class: "sub" }, message),
+				check.element,
 				resend,
 				el("p", { class: "auth-switch" }, el("a", { href: panelUrl("/"), onClick: link("/") }, "Back to sign in")),
 			),
@@ -330,6 +342,7 @@ export function renderEmailConfirmationRequest(root: HTMLElement): void {
 		spellcheck: "false",
 	});
 	const submit = el("button", { class: "button primary", type: "submit" }, "Email confirmation link");
+	const check = turnstileField(TURNSTILE_ACTIONS.emailConfirmation);
 	const form = el(
 		"form",
 		{
@@ -338,15 +351,17 @@ export function renderEmailConfirmationRequest(root: HTMLElement): void {
 				submit.disabled = true;
 				try {
 					const normalized = username.value.trim().toLowerCase();
-					const result = await api.requestEmailConfirmation(normalized);
+					const result = await api.requestEmailConfirmation(normalized, await check.token());
 					renderConfirmationSent(root, normalized, result.message);
 				} catch (err) {
+					check.reset();
 					toast(err instanceof Error ? err.message : "Could not request a confirmation email.", "error");
 					submit.disabled = false;
 				}
 			},
 		},
 		labelled("Account username", username),
+		check.element,
 		submit,
 	);
 
@@ -474,6 +489,7 @@ export function renderRegister(root: HTMLElement): void {
 	});
 
 	const submit = el("button", { class: "button primary", type: "submit" }, "Create account");
+	const check = turnstileField(TURNSTILE_ACTIONS.register);
 
 	async function attempt(event: Event): Promise<void> {
 		event.preventDefault();
@@ -486,27 +502,31 @@ export function renderRegister(root: HTMLElement): void {
 
 		submit.disabled = true;
 		try {
-			const created = await api.register({
-				username: username.value.trim().toLowerCase(),
-				password: password.value,
-				email: email.value.trim(),
-				title: title.value.trim(),
-				description: description.value.trim(),
-				author: author.value.trim(),
-				category: category.value,
-				language: language.value,
-				theme: theme.value,
-			});
+			const created = await api.register(
+				{
+					username: username.value.trim().toLowerCase(),
+					password: password.value,
+					email: email.value.trim(),
+					title: title.value.trim(),
+					description: description.value.trim(),
+					author: author.value.trim(),
+					category: category.value,
+					language: language.value,
+					theme: theme.value,
+				},
+				await check.token(),
+			);
 			if (created.emailConfirmationRequired) {
 				renderConfirmationSent(root, created.username);
 				return;
 			}
 
-			const result = await api.login(username.value.trim().toLowerCase(), password.value);
-			setCreator(result.creator);
+			// The server signs a new account in, so no second login (or check) is needed.
+			setCreator(created.creator);
 			toast("Welcome to Bloggy.", "success");
 			navigate("/posts");
 		} catch (err) {
+			check.reset();
 			toast(err instanceof Error ? err.message : "Registration failed.", "error");
 		} finally {
 			submit.disabled = false;
@@ -530,6 +550,7 @@ export function renderRegister(root: HTMLElement): void {
 		labelled("Blog description", description, "30 to 160 characters. Shown in search results and link previews."),
 		labelled("Author name", author, "5 to 30 characters."),
 		el("div", { class: "row" }, labelled("Category", category), labelled("Language", language), labelled("Theme", theme)),
+		check.element,
 		submit,
 	);
 
@@ -600,9 +621,8 @@ export async function renderInvite(root: HTMLElement, token: string): Promise<vo
 				submit.disabled = true;
 				try {
 					const normalized = username.value.trim().toLowerCase();
-					await api.acceptInvitation(token, normalized, password.value);
-					const signedIn = await api.login(normalized, password.value);
-					setCreator(signedIn.creator);
+					const joined = await api.acceptInvitation(token, normalized, password.value);
+					setCreator(joined.creator);
 					toast(`Welcome to ${invite.blog.title}.`, "success");
 					navigate("/posts");
 				} catch (err) {

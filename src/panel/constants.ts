@@ -21,6 +21,7 @@ let instance: PublicConfig = {
 	maxAccountStorage: 100_000_000,
 	siteTitle: "Bloggy",
 	analytics: "none",
+	turnstileSiteKey: null,
 };
 
 export function instanceConfig(): PublicConfig {

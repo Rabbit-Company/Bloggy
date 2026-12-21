@@ -169,4 +169,6 @@ export interface PublicConfig {
 	maxAccountStorage: number;
 	siteTitle: string;
 	analytics: "none" | "burrowgate";
+	/** Cloudflare Turnstile site key, or null when the security check is off. */
+	turnstileSiteKey: string | null;
 }

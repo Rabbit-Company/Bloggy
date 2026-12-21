@@ -1,6 +1,6 @@
 import { Web } from "@rabbit-company/web";
 import { config } from "../config.ts";
-import { creatorExists, findCreator } from "../db/creators.ts";
+import { creatorExists, findCreator, isSuspended } from "../db/creators.ts";
 import { deleteSessionsByCreator } from "../db/sessions.ts";
 import {
 	acceptTeamInvite,
@@ -24,6 +24,7 @@ import { logger } from "../lib/logger.ts";
 import { deletePasswordResetTokens } from "../db/password-resets.ts";
 import { panelTokenUrl } from "../lib/links.ts";
 import { accountRateLimit, anonymousActionRateLimit } from "../middleware/account-rate-limit.ts";
+import { signIn } from "../auth/sign-in.ts";
 
 export function teamRoutes(app: Web<AppState>): void {
 	app.get("/api/v1/team", requireOwner(), accountRateLimit("team.list", "read"), async (ctx) => {
@@ -120,6 +121,9 @@ export function teamRoutes(app: Web<AppState>): void {
 		const token = body.token;
 		const invite = await findTeamInvite(token);
 		if (invite === null) throw new ApiError(ErrorCode.INVITE_INVALID);
+		// Same rule as the lookup: a suspended blog's invitations cannot be used.
+		const blog = await findCreator(invite.blog_username);
+		if (blog === null || isSuspended(blog)) throw new ApiError(ErrorCode.INVITE_INVALID);
 		if ((await creatorExists(body.username)) || (await teamMemberExists(body.username))) throw new ApiError(ErrorCode.USERNAME_TAKEN);
 
 		const accepted = await acceptTeamInvite(token, body.username, await hashPassword(body.password));
@@ -129,6 +133,9 @@ export function teamRoutes(app: Web<AppState>): void {
 			member: body.username,
 			role: accepted.role,
 		});
-		return ok(ctx, { blogUsername: accepted.blog_username }, 201);
+		// Signed in straight away, so joining needs no separate login (and no
+		// second Turnstile check). The invitation token already proves intent.
+		const signedIn = await signIn(ctx, blog, { kind: "member", username: body.username, role: accepted.role, email: accepted.email });
+		return ok(ctx, { blogUsername: accepted.blog_username, ...signedIn }, 201);
 	});
 }

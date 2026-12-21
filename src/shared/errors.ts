@@ -90,4 +90,8 @@ export enum ErrorCode {
 	CUSTOM_DOMAIN_CONFLICT = 1129,
 	/** The external domain provider or gateway could not complete the operation. */
 	CUSTOM_DOMAIN_PROVISIONING_FAILED = 1130,
+	/** The Turnstile security check is missing, expired, already used or was solved for another form. */
+	TURNSTILE_INVALID = 1131,
+	/** Cloudflare could not be reached to verify the Turnstile security check. */
+	TURNSTILE_UNAVAILABLE = 1132,
 }

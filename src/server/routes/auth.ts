@@ -48,6 +48,8 @@ import { logger } from "../lib/logger.ts";
 import { invalidateCreator } from "../middleware/cache.ts";
 import { panelTokenUrl } from "../lib/links.ts";
 import { accountRateLimit, anonymousActionRateLimit } from "../middleware/account-rate-limit.ts";
+import { requireTurnstile, TURNSTILE_ACTIONS } from "../lib/turnstile.ts";
+import { signIn } from "../auth/sign-in.ts";
 
 const ENROLLMENT_TTL_MS = 10 * 60 * 1000;
 
@@ -118,6 +120,10 @@ export function authRoutes(app: Web<AppState>): void {
 
 		const settings = validateSettings(body);
 
+		// After the free format checks, so a typo does not spend the token, and
+		// before the lookup, so "username taken" cannot be probed without it.
+		await requireTurnstile(body.turnstileToken, TURNSTILE_ACTIONS.register, ctx.clientIp);
+
 		if ((await creatorExists(body.username)) || (await teamMemberExists(body.username))) throw new ApiError(ErrorCode.USERNAME_TAKEN);
 
 		const email = body.email.toLowerCase();
@@ -160,7 +166,11 @@ export function authRoutes(app: Web<AppState>): void {
 			// A missing placeholder is cosmetic, and the account already exists.
 		}
 
-		return ok(ctx, { username: body.username, emailConfirmationRequired: confirmationRequired }, 201);
+		if (confirmationRequired) return ok(ctx, { username: body.username, emailConfirmationRequired: true }, 201);
+
+		const created = await findCreator(body.username);
+		if (created === null) throw new ApiError(ErrorCode.INTERNAL_ERROR);
+		return ok(ctx, { username: body.username, emailConfirmationRequired: false, ...(await signIn(ctx, created, { kind: "owner" })) }, 201);
 	});
 
 	app.post("/api/v1/auth/login", anonymousActionRateLimit("auth.login", "credential"), async (ctx) => {
@@ -169,6 +179,10 @@ export function authRoutes(app: Web<AppState>): void {
 
 		assertValid(body.username, isUsernameValid, ErrorCode.INVALID_USERNAME);
 		if (typeof body.password !== "string") throw new ApiError(ErrorCode.INVALID_PASSWORD);
+
+		// Before the password is hashed, so a bot cannot make the server do
+		// argon2 work, or test a password, without solving a check first.
+		await requireTurnstile(body.turnstileToken, TURNSTILE_ACTIONS.login, ctx.clientIp);
 
 		const owner = await findCreator(body.username);
 		const member = owner === null ? await findTeamMember(body.username) : null;
@@ -199,36 +213,22 @@ export function authRoutes(app: Web<AppState>): void {
 			if (!(await verifyOtp(creator, body.otp))) throw new ApiError(ErrorCode.INVALID_OTP);
 		}
 
-		const identityUsername = owner?.username ?? member!.username;
-		const session = await createSession(identityUsername, ctx.clientIp, ctx.req.headers.get("User-Agent") ?? undefined);
+		const signedIn = await signIn(
+			ctx,
+			creator,
+			owner !== null ? { kind: "owner" } : { kind: "member", username: member!.username, role: member!.role, email: member!.email },
+		);
 		if (owner !== null) await touchAccessed(owner.username, owner.accessed_at);
 		else await touchTeamMember(member!.username, member!.accessed_at);
 
-		ctx.header("Set-Cookie", sessionCookie(session.token, config.limits.sessionTtl));
-
-		return ok(ctx, {
-			token: session.token,
-			expiresAt: session.expiresAt,
-			creator: toPublicCreator(
-				creator,
-				owner !== null
-					? { username: owner.username, role: "owner", isOwner: true, canPublish: true, canEditAll: true }
-					: {
-							username: member!.username,
-							role: member!.role,
-							isOwner: false,
-							canPublish: member!.role === "publisher",
-							canEditAll: member!.role === "editor" || member!.role === "publisher",
-						},
-				member?.email ?? creator.email,
-			),
-		});
+		return ok(ctx, signedIn);
 	});
 
 	app.post("/api/v1/auth/password-reset/request", anonymousActionRateLimit("auth.password-reset.request", "email"), async (ctx) => {
 		if (!passwordResetEmailEnabled()) throw new ApiError(ErrorCode.PASSWORD_RESET_UNAVAILABLE);
 		const body = await jsonBody<Record<string, unknown>>(ctx);
 		requireFields(body, ["username"]);
+		await requireTurnstile(body.turnstileToken, TURNSTILE_ACTIONS.passwordReset, ctx.clientIp);
 
 		// Invalid and unknown names take the same successful path as real ones,
 		// so this endpoint cannot be used to enumerate accounts.
@@ -251,6 +251,7 @@ export function authRoutes(app: Web<AppState>): void {
 		if (!emailConfirmationEnabled()) throw new ApiError(ErrorCode.EMAIL_CONFIRMATION_UNAVAILABLE);
 		const body = await jsonBody<Record<string, unknown>>(ctx);
 		requireFields(body, ["username"]);
+		await requireTurnstile(body.turnstileToken, TURNSTILE_ACTIONS.emailConfirmation, ctx.clientIp);
 
 		const creator = typeof body.username === "string" && isUsernameValid(body.username) ? await findCreator(body.username) : null;
 		if (creator !== null && !isSuspended(creator) && !isEmailVerified(creator)) {

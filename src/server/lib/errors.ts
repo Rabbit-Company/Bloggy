@@ -76,6 +76,8 @@ const messages: Record<ErrorCode, string> = {
 	[ErrorCode.CUSTOM_DOMAIN_UNAVAILABLE]: "Custom domains are not available for this account or installation.",
 	[ErrorCode.CUSTOM_DOMAIN_CONFLICT]: "That hostname is already connected to another account.",
 	[ErrorCode.CUSTOM_DOMAIN_PROVISIONING_FAILED]: "The custom domain provider could not complete the request. Please try again.",
+	[ErrorCode.TURNSTILE_INVALID]: "The security check failed or has expired. Please complete it again.",
+	[ErrorCode.TURNSTILE_UNAVAILABLE]: "The security check could not be verified right now. Please try again in a moment.",
 	[ErrorCode.STORAGE_QUOTA_EXCEEDED]:
 		"You have used all of your storage allowance. Delete some images, or contact the administrator to have your limit raised.",
 };
@@ -113,6 +115,8 @@ const statuses: Partial<Record<ErrorCode, number>> = {
 	[ErrorCode.CUSTOM_DOMAIN_UNAVAILABLE]: 403,
 	[ErrorCode.CUSTOM_DOMAIN_CONFLICT]: 409,
 	[ErrorCode.CUSTOM_DOMAIN_PROVISIONING_FAILED]: 502,
+	[ErrorCode.TURNSTILE_INVALID]: 403,
+	[ErrorCode.TURNSTILE_UNAVAILABLE]: 503,
 	[ErrorCode.RATE_LIMITED]: 429,
 	[ErrorCode.DATABASE_ERROR]: 500,
 	[ErrorCode.WRITE_FAILED]: 500,

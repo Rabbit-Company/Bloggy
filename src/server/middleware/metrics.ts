@@ -66,10 +66,7 @@ function isApiKeyword(segment: string): boolean {
  */
 export function metrics(): AppMiddleware {
 	return async (ctx, next) => {
-		if (!config.metrics.enabled) {
-			await next();
-			return;
-		}
+		if (!config.metrics.enabled) return next();
 
 		const started = performance.now();
 		const method = ctx.req.method;
