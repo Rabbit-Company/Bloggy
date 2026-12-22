@@ -31,7 +31,7 @@ import { csrfGuard } from "./middleware/csrf.ts";
 import { startBackupSchedule } from "./lib/backup.ts";
 import { isAdminCommand, readUsername, runAdminCommand } from "./lib/admin-cli.ts";
 import { renderCustomDomainErrorPage, renderErrorPage } from "./ssr/pages.ts";
-import type { AppMiddleware, AppState } from "./types.ts";
+import type { AppContext, AppMiddleware, AppState } from "./types.ts";
 import { customDomainContext } from "./middleware/custom-domain.ts";
 
 function wantsJson(req: Request): boolean {
@@ -63,6 +63,32 @@ function securityHeaders(): AppMiddleware {
 	};
 }
 
+/** The response for an expected failure: an error page, or the API's `{ error, info }` body. */
+function apiErrorResponse(err: ApiError, ctx: AppContext): Response {
+	const custom = ctx.get("customDomain");
+	if (custom) return ctx.html(renderCustomDomainErrorPage(err.status, err.message, custom.origin), err.status);
+	if (wantsJson(ctx.req)) return ctx.json({ error: err.code, info: err.message, ...err.details }, err.status);
+	return ctx.html(renderErrorPage(err.status, err.message), err.status);
+}
+
+/**
+ * Answers expected failures (not found, bad token, failed security check)
+ * inside the request logger. The logger records any error thrown through it as
+ * a 500 at error level, so without this every scanner probe and expired
+ * session showed up as a server failure. Unexpected errors still propagate to
+ * `onError` and are logged as the failures they are.
+ */
+function apiErrorBoundary(): AppMiddleware {
+	return async (ctx, next) => {
+		try {
+			return await next();
+		} catch (err) {
+			if (err instanceof ApiError) return apiErrorResponse(err, ctx);
+			throw err;
+		}
+	};
+}
+
 export function createApp(): Web<AppState> {
 	const app = new Web<AppState>();
 
@@ -80,6 +106,7 @@ export function createApp(): Web<AppState> {
 			excludePaths: ["/health", "/metrics", /^\/assets\//],
 		}),
 	);
+	app.use(apiErrorBoundary());
 
 	// The panel is served from this origin, so it needs no CORS. This is only
 	// for external API clients, and stays off unless an operator opts in with
@@ -141,14 +168,8 @@ export function createApp(): Web<AppState> {
 	});
 
 	app.onError((err, ctx) => {
+		if (err instanceof ApiError) return apiErrorResponse(err, ctx);
 		const custom = ctx.get("customDomain");
-		if (err instanceof ApiError) {
-			if (custom) return ctx.html(renderCustomDomainErrorPage(err.status, err.message, custom.origin), err.status);
-			if (wantsJson(ctx.req)) {
-				return ctx.json({ error: err.code, info: err.message, ...err.details }, err.status);
-			}
-			return ctx.html(renderErrorPage(err.status, err.message), err.status);
-		}
 
 		logger.error(`Unhandled error: ${err.message}`, { stack: err.stack, url: ctx.req.url });
 		if (custom) return ctx.html(renderCustomDomainErrorPage(500, "Something went wrong.", custom.origin), 500);
